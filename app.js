@@ -15,9 +15,10 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
 const S = {
+  msg2: "",
   muted: true, slide: 0, products: [], affiliates: [], orders: [], news: [], loaded: false, err: "",
   cart: load("ks_cart", {}), cat: "All", sel: null, idx: 0, size: "", msg: "",
-  admin: false, user: null, tab: "listings", f: null, busy: false, pay: { payments: false },
+  admin: false, role: null, user: null, tab: "listings", f: null, busy: false, pay: { payments: false },
   code: load("ks_code", null), codeMsg: "",
   co: Object.assign({ name: "", email: "", phone: "", street1: "", street2: "", city: "", state: "NC", zip: "" }, load("ks_addr", {})),
   rates: null, rateId: "", rateNote: "", thanks: null, aff: null,
@@ -33,8 +34,8 @@ const qtyOf = (p, size) => { const v = variants(p); if (!v.length) return p.stoc
 const deptOf = (p) => (DEPTS.includes(p.department) ? p.department : "Unisex");
 const offLabel = (a) => (a.discount_type === "amount" ? money(a.discount) + " off" : Number(a.discount) + "% off");
 
-async function api(action, body) {
-  const r = await fetch(SB_URL + "/functions/v1/shop", { method: "POST", headers: { "Content-Type": "application/json", apikey: SB_KEY }, body: JSON.stringify(Object.assign({ action }, body || {})) });
+async function api(action, body, fn) {
+  const r = await fetch(SB_URL + "/functions/v1/" + (fn || "shop"), { method: "POST", headers: { "Content-Type": "application/json", apikey: SB_KEY }, body: JSON.stringify(Object.assign({ action }, body || {})) });
   const d = await r.json().catch(() => ({ error: "The shop didn't answer. Please try again." }));
   if (!r.ok || d.error) throw new Error(d.error || "Something went wrong.");
   return d;
@@ -224,8 +225,22 @@ async function affLogin() {
 
 /* ---------- admin ---------- */
 function loginView() {
-  if (S.user && !S.admin) return `<h3>Admin</h3><div class="card"><p>${esc(S.user.email)} isn't an admin on this shop.</p><button onclick="signOut()">Sign out</button></div>`;
-  return `<h3>Admin sign in</h3><div class="card" style="max-width:420px"><div class="stack"><input id="le" type="email" placeholder="Email" autocomplete="username"><input id="lw" type="password" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter')signIn()"><button class="p" onclick="signIn()" ${S.busy ? "disabled" : ""}>${S.busy ? "Signing in…" : "Sign in"}</button></div><div class="msg">${esc(S.msg)}</div></div>`;
+  if (S.user && !S.admin) return `<h3>Admin</h3><div class="card"><p>This login doesn't have admin access to the shop.</p><button onclick="signOut()">Sign out</button></div>`;
+  return `<h3>Admin sign in</h3><div class="card" style="max-width:420px"><div class="stack"><input id="le" type="email" placeholder="Email" autocomplete="username"><input id="lw" type="password" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter')signIn()"><button class="p" onclick="signIn()" ${S.busy ? "disabled" : ""}>${S.busy ? "Signing in…" : "Sign in"}</button></div><div class="msg">${esc(S.msg)}</div></div>
+ <h3>Team sign in</h3><div class="card" style="max-width:420px"><div class="stack"><input id="tc" placeholder="Your code" style="text-transform:uppercase" autocomplete="off"><input id="tp" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" onkeydown="if(event.key==='Enter')teamSignIn()"><button class="p" onclick="teamSignIn()" ${S.busy ? "disabled" : ""}>${S.busy ? "Signing in…" : "Sign in"}</button></div><div class="msg">${esc(S.msg2 || "")}</div></div>`;
+}
+async function teamSignIn() {
+  const code = $("#tc").value.trim(), pin = $("#tp").value.trim(); S.msg = ""; S.msg2 = "";
+  if (!code || !pin) { S.msg2 = "Enter your code and PIN."; return render(); }
+  S.busy = true; render();
+  try {
+    const d = await api("staff_login", { code, pin }, "team");
+    let r = await sb.auth.verifyOtp({ token_hash: d.token_hash, type: "magiclink" });
+    if (r.error) r = await sb.auth.verifyOtp({ token_hash: d.token_hash, type: "email" });
+    if (r.error) throw new Error("Couldn't start your session. Try again.");
+    S.busy = false; await initAuth();
+  } catch (e) { S.busy = false; S.msg2 = e.message; }
+  render();
 }
 async function signIn() {
   S.busy = true; S.msg = ""; const email = $("#le").value.trim(), password = $("#lw").value; render();
@@ -233,10 +248,10 @@ async function signIn() {
   S.busy = false; if (error) { S.msg = "That email or password didn't work."; return render(); }
   await initAuth(); render();
 }
-async function signOut() { await sb.auth.signOut(); S.admin = false; S.user = null; S.orders = []; S.affiliates = []; location.hash = "home"; await fetchProducts(); }
+async function signOut() { await sb.auth.signOut(); S.admin = false; S.role = null; S.user = null; S.tab = "listings"; S.f = null; S.orders = []; S.affiliates = []; location.hash = "home"; await fetchProducts(); }
 async function initAuth() {
-  const { data } = await sb.auth.getSession(); S.user = data.session ? data.session.user : null; S.admin = false;
-  if (S.user) { const r = await sb.rpc("is_admin"); S.admin = r.data === true; }
+  const { data } = await sb.auth.getSession(); S.user = data.session ? data.session.user : null; S.admin = false; S.role = null;
+  if (S.user) { const r = await sb.rpc("my_role"); S.role = r.data || null; S.admin = !!S.role; }
   if (S.admin) await Promise.all([fetchProducts(), fetchAdmin(), fetchNews()]);
 }
 async function fetchProducts() {
@@ -361,14 +376,16 @@ async function updAff(id, d) { const { error } = await sb.from("affiliates").upd
 function affAdmin() {
   const ty = (v, on) => `<select style="width:64px" onchange="${on}"><option value="percent" ${v === "percent" ? "selected" : ""}>%</option><option value="amount" ${v === "amount" ? "selected" : ""}>$</option></select>`;
   const used = (c) => realOrders(S.orders).filter((o) => o.code === c);
-  return `<h3>Add an affiliate</h3><div class="card"><div class="form2"><input id="an" placeholder="Affiliate name"><input id="ac" placeholder="CODE (what customers type)" style="text-transform:uppercase"></div>
+  const owner = S.role === "owner";
+  return `${owner ? `<h3>Add an affiliate</h3><div class="card"><div class="form2"><input id="an" placeholder="Affiliate name"><input id="ac" placeholder="CODE (what customers type)" style="text-transform:uppercase"></div>
   <div class="form2"><div><div class="lbl">Customer gets</div><div class="pair"><input id="ad" type="number" min="0" step="0.01" placeholder="10">${`<select id="adt"><option value="percent">% off</option><option value="amount">$ off</option></select>`}</div></div><div><div class="lbl">Affiliate earns</div><div class="pair"><input id="am" type="number" min="0" step="0.01" placeholder="10"><select id="amt"><option value="percent">% of order</option><option value="amount">$ per order</option></select></div></div></div>
-  <div class="form2"><input id="ap" placeholder="PIN for their dashboard"><button class="p" onclick="addAff()">Add affiliate</button></div><div class="msg">${esc(S.msg)}</div></div>
- <h3>Affiliates (${S.affiliates.length})</h3><div class="wrap"><table><tr><th>Name</th><th>Code</th><th>Customer discount</th><th>Commission</th><th>PIN</th><th>Orders</th><th>Earned</th><th>Active</th><th></th></tr>${S.affiliates.map((a) => { const u = used(a.code); return `<tr><td><input style="min-width:120px" value="${esc(a.name)}" onchange="updAff('${a.id}',{name:this.value.trim()})"></td><td><input style="width:110px;text-transform:uppercase" value="${esc(a.code)}" onchange="updAff('${a.id}',{code:this.value.trim().toUpperCase()})"></td>
+  <div class="form2"><input id="ap" placeholder="PIN for their dashboard"><button class="p" onclick="addAff()">Add affiliate</button></div><div class="msg">${esc(S.msg)}</div></div>` : ""}
+ <h3>Affiliates (${S.affiliates.length})</h3><div class="wrap"><table><tr><th>Name</th><th>Code</th><th>Customer discount</th><th>Commission</th><th>PIN</th><th>Orders</th><th>Earned</th><th>Active</th>${owner ? "<th>Access</th>" : ""}<th></th></tr>${S.affiliates.map((a) => { const u = used(a.code); return `<tr><td><input style="min-width:120px" value="${esc(a.name)}" onchange="updAff('${a.id}',{name:this.value.trim()})"></td><td><input style="width:110px;text-transform:uppercase" value="${esc(a.code)}" onchange="updAff('${a.id}',{code:this.value.trim().toUpperCase()})"></td>
   <td><span class="pair"><input type="number" min="0" step="0.01" style="width:76px" value="${a.discount}" onchange="updAff('${a.id}',{discount:+this.value})">${ty(a.discount_type, `updAff('${a.id}',{discount_type:this.value})`)}</span></td>
   <td><span class="pair"><input type="number" min="0" step="0.01" style="width:76px" value="${a.commission}" onchange="updAff('${a.id}',{commission:+this.value})">${ty(a.commission_type, `updAff('${a.id}',{commission_type:this.value})`)}</span></td>
   <td><input style="width:80px" value="${esc(a.pin)}" onchange="updAff('${a.id}',{pin:this.value.trim()})"></td><td>${u.length}</td><td>${money(u.reduce((t, o) => t + +o.commission, 0))}</td>
-  <td><input type="checkbox" style="width:auto" ${a.active ? "checked" : ""} onchange="updAff('${a.id}',{active:this.checked})"></td><td><button onclick="delAff('${a.id}')">Delete</button></td></tr>`; }).join("") || "<tr><td colspan=9 class=mut>No affiliates yet</td></tr>"}</table></div>
+  <td><input type="checkbox" style="width:auto" ${a.active ? "checked" : ""} onchange="updAff('${a.id}',{active:this.checked})"></td>${owner ? `<td><select style="width:auto" onchange="updAff('${a.id}',{role:this.value})"><option value="affiliate" ${a.role !== "manager" ? "selected" : ""}>Affiliate</option><option value="manager" ${a.role === "manager" ? "selected" : ""}>Manager</option></select></td>` : ""}<td><button onclick="delAff('${a.id}')">Delete</button></td></tr>`; }).join("") || "<tr><td colspan=10 class=mut>No affiliates yet</td></tr>"}</table></div>
+ ${owner ? `<p class="mut small">A Manager can sign in on the Admin page with their code and PIN and do everything you can, except add affiliates or change who is a manager.</p>` : ""}
  <p class="mut small">Affiliates see their own orders and earnings on the Affiliates page with their code and PIN.</p>`;
 }
 async function addAff() {
