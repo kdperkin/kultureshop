@@ -70,7 +70,7 @@ function bump(k, d) { const l = cartLines().find((x) => x.k === k); if (!l) retu
 /* ---------- shell ---------- */
 function render() {
   const v = view(), n = Object.values(S.cart).reduce((a, b) => a + b, 0);
-  $("#nav").innerHTML = [["home", "Home"], ["shop", "Shop"], ["cart", "Bag (" + n + ")"], ["account", "Account"], ["affiliate", "Affiliates"]].concat(S.admin ? [["admin", "Admin"]] : [])
+  $("#nav").innerHTML = [["home", "Home"], ["shop", "Shop"], ["cart", "Bag (" + n + ")"], ["account", "Account"], ["affiliate", "Affiliates"]]
     .map(([h, t]) => `<button class="${v === h ? "on" : ""}" onclick="${h === "shop" ? "goShop()" : "location.hash='" + h + "'"}">${t}</button>`).join("");
   const app = $("#app");
   if (v === "cart") app.innerHTML = cartView();
