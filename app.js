@@ -70,12 +70,13 @@ function bump(k, d) { const l = cartLines().find((x) => x.k === k); if (!l) retu
 /* ---------- shell ---------- */
 function render() {
   const v = view(), n = Object.values(S.cart).reduce((a, b) => a + b, 0);
-  $("#nav").innerHTML = [["home", "Home"], ["shop", "Shop"], ["cart", "Bag (" + n + ")"], ["affiliate", "Affiliates"]].concat(S.admin ? [["admin", "Admin"]] : [])
+  $("#nav").innerHTML = [["home", "Home"], ["shop", "Shop"], ["cart", "Bag (" + n + ")"], ["account", "Account"], ["affiliate", "Affiliates"]].concat(S.admin ? [["admin", "Admin"]] : [])
     .map(([h, t]) => `<button class="${v === h ? "on" : ""}" onclick="${h === "shop" ? "goShop()" : "location.hash='" + h + "'"}">${t}</button>`).join("");
   const app = $("#app");
   if (v === "cart") app.innerHTML = cartView();
   else if (v === "thanks") app.innerHTML = thanksView();
   else if (v === "affiliate") app.innerHTML = affView();
+  else if (v === "account") app.innerHTML = accountView();
   else if (v === "admin") app.innerHTML = S.admin ? adminView() : loginView();
   else if (v === "home") app.innerHTML = homeView();
   else app.innerHTML = S.sel ? detailView() : shopView();
@@ -204,7 +205,7 @@ function thanksView() {
  <div class="card">${(o.items || []).map((l) => `<div class="sumrow"><span>${esc(l.name)}${l.size ? " · " + esc(l.size) : ""} × ${l.qty}</span><span>${money(l.price * l.qty)}</span></div>`).join("")}
  ${Number(o.discount) ? `<div class="sumrow"><span>Discount${o.code ? " (" + esc(o.code) + ")" : ""}</span><span>−${money(o.discount)}</span></div>` : ""}
  <div class="sumrow"><span>${esc(o.shipping_service || "Shipping")}</span><span>${money(o.shipping)}</span></div><div class="sumrow tot"><span>Total</span><span>${money(o.total)}</span></div></div>
- <p><button class="p" onclick="goShop()">Keep shopping</button></p>`;
+ <p><button class="p" onclick="goShop()">Keep shopping</button> <button onclick="location.hash='account'">Track your order</button></p>`;
 }
 
 /* ---------- affiliates (public dashboard) ---------- */
@@ -225,6 +226,53 @@ async function affLogin() {
   try { const { data, error } = await sb.rpc("affiliate_login", { p_code: $("#lc").value, p_pin: $("#lp").value.trim() }); if (error) throw error; S.aff = data || null; if (!data) S.msg = "Code or PIN didn't match."; }
   catch (e) { S.msg = "Couldn't log in. Try again."; }
   render();
+}
+
+/* ---------- customer account ---------- */
+async function custLoad() {
+  const link = await sb.rpc("link_my_orders");
+  const { data, error } = await sb.rpc("my_orders");
+  S.myOrdersErr = !!(error || link.error);
+  S.myOrders = error ? [] : data || [];
+}
+function accountView() {
+  if (!S.user) {
+    const up = S.accMode === "up";
+    return `<h3>${up ? "Create your account" : "Sign in"}</h3><div class="card" style="max-width:420px">
+     <div class="row small"><button class="${up ? "p" : ""}" onclick="S.accMode='up';S.msg='';render()">New customer</button><button class="${up ? "" : "p"}" onclick="S.accMode='in';S.msg='';render()">I have an account</button></div>
+     <div class="stack" style="margin-top:10px">${up ? `<input id="cn" placeholder="Name" autocomplete="name">` : ""}<input id="ce" type="email" placeholder="Email" autocomplete="email"><input id="cw" type="password" placeholder="Password (8+ characters)" autocomplete="${up ? "new-password" : "current-password"}" onkeydown="if(event.key==='Enter')custAuth()"><button class="p" onclick="custAuth()" ${S.busy ? "disabled" : ""}>${up ? "Create account" : "Sign in"}</button></div>
+     <div class="msg">${esc(S.msg)}</div><p class="mut small">Sign in to see your current and past orders and their tracking. Orders you placed with this email are added automatically.</p></div>`;
+  }
+  const os = S.myOrders || [];
+  const cur = os.filter((o) => o.fulfillment !== "fulfilled"), past = os.filter((o) => o.fulfillment === "fulfilled");
+  const who = (S.user.user_metadata && S.user.user_metadata.name) || S.user.email;
+  const empty = S.myOrdersErr ? "Couldn't load your orders right now. Please refresh." : "No orders here yet.";
+  return `<h3>Hi, ${esc(String(who).split(" ")[0])}</h3><p class="mut small">${esc(S.user.email)} · <a href="javascript:void 0" onclick="signOut()">Sign out</a></p>
+   <h3>Current orders (${cur.length})</h3>${cur.map(custOrder).join("") || `<p class="mut">${S.myOrders ? empty : "Loading your orders…"}</p>`}
+   <h3>Past orders (${past.length})</h3>${past.map(custOrder).join("") || `<p class="mut">No past orders yet.</p>`}
+   <p><button onclick="goShop()">Keep shopping</button></p>`;
+}
+function custOrder(o) {
+  const f = o.fulfillment || "received", usps = /usps/i.test(o.shipping_service || "");
+  const trk = o.tracking ? `Tracking: ${usps ? `<a href="https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(o.tracking)}" target="_blank" rel="noopener">${esc(o.tracking)}</a>` : esc(o.tracking)}` : (f === "received" || f === "processing" ? "Tracking appears here once your order ships." : "");
+  return `<div class="card order"><div class="row"><b>Order #${esc(String(o.id).slice(0, 8).toUpperCase())}</b><span class="mut small" style="text-align:right">${new Date(o.created_at).toLocaleDateString([], { dateStyle: "medium" })}</span></div>
+   ${stageBar(f)}
+   <div class="items">${(o.items || []).map((l) => `<div>${l.qty} × ${esc(l.name)}${l.size ? " · size " + esc(l.size) : ""}</div>`).join("")}</div>
+   <div class="small">Total ${money(o.total)}</div>${trk ? `<div class="small">${trk}</div>` : ""}</div>`;
+}
+async function custAuth() {
+  const email = ($("#ce").value || "").trim(), password = $("#cw").value, up = S.accMode === "up";
+  S.msg = "";
+  if (!email || !password) { S.msg = "Enter your email and password."; return render(); }
+  if (up && password.length < 8) { S.msg = "Use at least 8 characters for your password."; return render(); }
+  S.busy = true; render();
+  const res = up
+    ? await sb.auth.signUp({ email, password, options: { data: { name: ($("#cn").value || "").trim() } } })
+    : await sb.auth.signInWithPassword({ email, password });
+  S.busy = false;
+  if (res.error) { S.msg = up ? res.error.message : "That email or password didn't work."; return render(); }
+  if (up && !res.data.session) { S.accMode = "in"; S.msg = "Check your email to confirm your account, then sign in here."; return render(); }
+  await initAuth(); render();
 }
 
 /* ---------- admin ---------- */
@@ -252,10 +300,11 @@ async function signIn() {
   S.busy = false; if (error) { S.msg = "That email or password didn't work."; return render(); }
   await initAuth(); render();
 }
-async function signOut() { await sb.auth.signOut(); S.admin = false; S.role = null; S.user = null; S.tab = "listings"; S.f = null; S.orders = []; S.affiliates = []; location.hash = "home"; await fetchProducts(); }
+async function signOut() { await sb.auth.signOut(); S.admin = false; S.role = null; S.user = null; S.tab = "listings"; S.f = null; S.orders = []; S.affiliates = []; S.myOrders = null; location.hash = "home"; await fetchProducts(); }
 async function initAuth() {
   const { data } = await sb.auth.getSession(); S.user = data.session ? data.session.user : null; S.admin = false; S.role = null;
   if (S.user) { const r = await sb.rpc("my_role"); S.role = r.data || null; S.admin = !!S.role; }
+  if (S.user) await custLoad();
   if (S.admin) await Promise.all([fetchProducts(), fetchAdmin(), fetchNews()]);
 }
 async function fetchProducts() {
@@ -374,6 +423,9 @@ async function delListing(id) {
 
 /* orders */
 const STATUS = { pending: "Awaiting payment", requested: "Needs payment", paid: "Paid · ship it", shipped: "Shipped", cancelled: "Cancelled" };
+const STAGES = [["received", "Order received"], ["processing", "Processing"], ["shipped", "Shipped"], ["fulfilled", "Fulfilled"]];
+const STAGE_LABEL = Object.fromEntries(STAGES);
+function stageBar(cur) { const i = STAGES.findIndex((s) => s[0] === cur); return `<div class="stages">${STAGES.map((s, k) => `<span class="${k <= i ? "done" : ""}">${s[1]}</span>`).join("")}</div>`; }
 async function updOrder(id, d) { const { error } = await sb.from("orders").update(d).eq("id", id); if (error) alert("Couldn't update: " + error.message); fetchAdmin(); }
 function ordersAdmin() {
   const os = S.orders;
@@ -384,10 +436,12 @@ function ordersAdmin() {
   <div class="items">${(o.items || []).map((l) => `<div>${l.qty} × ${esc(l.name)}${l.size ? " · size " + esc(l.size) : ""} <span class="mut">${money(l.price)}${l.sku ? " · " + esc(l.sku) : ""}</span></div>`).join("")}</div>
   <div class="small">Items ${money(o.subtotal)}${+o.discount ? " · discount −" + money(o.discount) + (o.code ? " (" + esc(o.code) + ")" : "") : ""} · ${esc(o.shipping_service || "shipping")} ${money(o.shipping)} · <b>Total ${money(o.total)}</b></div>
   ${o.code ? `<div class="small">Affiliate ${esc(o.code)} earns ${money(o.commission)} · <label><input type="checkbox" style="width:auto" ${o.paid ? "checked" : ""} onchange="updOrder('${o.id}',{paid:this.checked})"> commission paid out</label></div>` : ""}
-  ${o.tracking ? `<div class="small">Tracking: ${esc(o.tracking)}</div>` : ""}
-  <div class="acts" style="margin-top:8px">${o.status === "requested" ? `<button onclick="updOrder('${o.id}',{status:'paid'})">Mark paid</button>` : ""}${o.status === "paid" || o.status === "requested" ? `<button class="p" onclick="shipOrder('${o.id}')">Mark shipped</button>` : ""}${o.status === "shipped" ? `<button onclick="updOrder('${o.id}',{status:'paid'})">Undo shipped</button>` : ""}</div></div>`; }).join("") || `<p class="mut">No orders yet.</p>`}`;
+  ${o.status === "paid" || o.status === "shipped" ? `<div class="small">Stage: <b>${STAGE_LABEL[o.fulfillment || "received"]}</b></div>${stageBar(o.fulfillment || "received")}` : ""}
+  ${o.status === "paid" || o.status === "shipped" ? `<div class="row" style="margin-top:6px"><input id="tr-${o.id}" value="${esc(o.tracking || "")}" placeholder="Tracking number" style="flex:1"><button onclick="saveTracking('${o.id}')">Save tracking</button></div>` : ""}
+  <div class="acts" style="margin-top:8px">${o.status === "requested" ? `<button onclick="updOrder('${o.id}',{status:'paid'})">Mark paid</button>` : ""}${o.status === "paid" && (o.fulfillment || "received") === "received" ? `<button class="p" onclick="updOrder('${o.id}',{fulfillment:'processing'})">Start processing</button>` : ""}${o.status === "paid" && o.fulfillment === "processing" ? `<button class="p" onclick="shipOrder('${o.id}')">Mark shipped</button>` : ""}${o.status === "shipped" && o.fulfillment === "shipped" ? `<button class="p" onclick="updOrder('${o.id}',{fulfillment:'fulfilled'})">Mark fulfilled</button><button onclick="updOrder('${o.id}',{status:'paid',fulfillment:'processing'})">Undo shipped</button>` : ""}${o.status === "shipped" && o.fulfillment === "fulfilled" ? `<button onclick="updOrder('${o.id}',{fulfillment:'shipped'})">Reopen</button>` : ""}</div></div>`; }).join("") || `<p class="mut">No orders yet.</p>`}`;
 }
-function shipOrder(id) { const t = prompt("Tracking number (optional):", ""); if (t === null) return; updOrder(id, { status: "shipped", tracking: t.trim() }); }
+function shipOrder(id) { const t = prompt("Tracking number (optional):", ""); if (t === null) return; updOrder(id, { status: "shipped", fulfillment: "shipped", tracking: t.trim() }); }
+function saveTracking(id) { const el = document.getElementById("tr-" + id); updOrder(id, { tracking: el.value.trim() }); }
 
 /* affiliates */
 const dbErr = (error, what) => (error.code === "23505" ? "That code is already in use." : "Couldn't " + what + ": " + error.message);
