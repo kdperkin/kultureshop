@@ -1,5 +1,23 @@
 # Kulture Shop
 
-Boutique — Vintage & Designer Goods
+Boutique — Vintage & Designer Goods. Hosted on Netlify, which deploys the `main` branch automatically.
 
-A single-file storefront (`index.html`). Open it in a browser, or host it free with GitHub Pages.
+## What's in here
+
+| File | What it is |
+| --- | --- |
+| `index.html` | The page, its styles, the logo, and the built-in photos and home videos |
+| `app.js` | All shop logic: storefront, bag, checkout, admin dashboard, affiliate dashboard |
+| `supabase/functions/shop/index.ts` | Checkout backend (shipping prices, orders, Stripe). A copy of what is deployed to Supabase |
+
+## How it works
+
+- **Data** lives in the Supabase project "Kulture Shop": `products`, `orders`, `affiliates`, `announcements`. Listing photos go in the `product-photos` storage bucket.
+- **Admin** is at `/#admin` (link at the bottom of every page). Sign in with the Supabase admin email and password. Tabs: Listings, Add listing, Orders, Affiliates, Announcements.
+- **Shipping** prices come live from USPS through Shippo, shipped from ZIP 28092, based on the package weight set on each listing. If Shippo can't price an address, checkout falls back to the listing's flat shipping price.
+- **Payments** go through Stripe Checkout once the `STRIPE_SECRET_KEY` secret is set on the Supabase edge function. Until then, orders are saved as "Needs payment" requests.
+- **Affiliates** get a code that gives customers a percent or dollar amount off, and earn a percent or dollar commission. They view their own orders at `/#affiliate` with their code and PIN.
+
+## Keys
+
+No secret keys are stored in this repo. The Shippo key is in Supabase Vault; the Stripe key is a Supabase edge function secret. The Supabase key in `app.js` is the public (publishable) one.
