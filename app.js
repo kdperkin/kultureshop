@@ -16,7 +16,7 @@ const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } cat
 
 const S = {
   msg2: "",
-  muted: true, slide: 0, products: [], affiliates: [], orders: [], news: [], loaded: false, err: "",
+  muted: true, slide: 0, products: [], affiliates: [], codes: [], orders: [], news: [], loaded: false, err: "",
   cart: load("ks_cart", {}), cat: "All", sel: null, idx: 0, size: "", msg: "",
   admin: false, role: null, user: null, tab: "listings", f: null, busy: false, pay: { payments: false },
   code: load("ks_code", null), codeMsg: "",
@@ -32,6 +32,8 @@ const imgs = (p) => { if (!p) return []; if (Array.isArray(p.photos) && p.photos
 const variants = (p) => (Array.isArray(p.variants) ? p.variants : []);
 const qtyOf = (p, size) => { const v = variants(p); if (!v.length) return p.stock || 0; const m = v.find((x) => x.size === size); return m ? Number(m.qty) || 0 : 0; };
 const deptOf = (p) => (DEPTS.includes(p.department) ? p.department : "Unisex");
+const codeFits = (c, p) => !!c && (c.all_products || (!!p.sku && (c.skus || []).includes(p.sku)));
+const codeScope = (c) => (c.all_products ? "all items" : (c.skus || []).length ? (c.skus || []).map((k) => { const p = S.products.find((x) => x.sku === k); return p ? p.name : k; }).join(", ") : "no items yet");
 const offLabel = (a) => (a.discount_type === "amount" ? money(a.discount) + " off" : Number(a.discount) + "% off");
 
 async function api(action, body, fn) {
@@ -48,9 +50,10 @@ function cartLines() {
 }
 function totals() {
   const ls = cartLines(), sub = ls.reduce((t, l) => t + (Number(l.p.price) || 0) * l.q, 0);
-  const a = S.code, d = a ? (a.discount_type === "amount" ? Math.min(Number(a.discount), sub) : Math.round(sub * a.discount) / 100) : 0;
+  const a = S.code, elig = a ? ls.filter((l) => codeFits(a, l.p)).reduce((t, l) => t + (Number(l.p.price) || 0) * l.q, 0) : 0;
+  const d = a && elig > 0 ? (a.discount_type === "amount" ? Math.min(Number(a.discount), elig) : Math.round(elig * a.discount) / 100) : 0;
   const rate = (S.rates || []).find((r) => r.id === S.rateId), ship = rate ? rate.amount : null;
-  return { ls, sub, d, rate, ship, total: sub - d + (ship || 0), n: ls.reduce((t, l) => t + l.q, 0), tbd: ls.some((l) => l.p.price == null) };
+  return { ls, sub, d, elig, rate, ship, total: sub - d + (ship || 0), n: ls.reduce((t, l) => t + l.q, 0), tbd: ls.some((l) => l.p.price == null) };
 }
 function setCart(k, q) { if (q <= 0) delete S.cart[k]; else S.cart[k] = q; save("ks_cart", S.cart); S.rates = null; S.rateId = ""; }
 function add(id) {
@@ -154,7 +157,7 @@ function cartView() {
   const c = S.co, inp = (k, ph, extra) => `<input data-co="${k}" placeholder="${ph}" value="${esc(c[k])}" ${extra || ""}>`;
   return `<h3>Your bag</h3>${t.ls.map((l) => { const im = imgs(l.p)[0]; return `<div class="card line">${im ? `<img src="${esc(im)}" alt="">` : `<div class="noimg"></div>`}<div class="grow"><b>${esc(l.p.name)}</b><div class="mut small">${l.size ? "Size " + esc(l.size) + " · " : ""}${money(l.p.price)}</div></div><div class="qty"><button data-k="${esc(l.k)}" onclick="bump(this.dataset.k,-1)" aria-label="Less">−</button><span>${l.q}</span><button data-k="${esc(l.k)}" onclick="bump(this.dataset.k,1)" ${l.q >= qtyOf(l.p, l.size) ? "disabled" : ""} aria-label="More">+</button></div></div>`; }).join("")}
  <div class="card"><div class="lbl" style="margin-top:0">Discount code</div><div class="row"><input id="code" placeholder="Enter code" value="${esc(S.code ? S.code.code : "")}" style="text-transform:uppercase"><button onclick="applyCode()" style="flex:0 0 auto">Apply</button></div>
- ${S.code ? `<p class="tag">Code ${esc(S.code.code)} applied: ${offLabel(S.code)} <a href="javascript:void 0" onclick="S.code=null;save('ks_code',null);render()">remove</a></p>` : S.codeMsg ? `<p class="mut small">${esc(S.codeMsg)}</p>` : ""}</div>
+ ${S.code ? (t.elig > 0 ? `<p class="tag">Code ${esc(S.code.code)} applied: ${offLabel(S.code)}${S.code.all_products || t.elig >= t.sub ? "" : " on " + esc(t.ls.filter((l) => codeFits(S.code, l.p)).map((l) => l.p.name).join(", "))} <a href="javascript:void 0" onclick="S.code=null;save('ks_code',null);render()">remove</a></p>` : `<p class="mut small">Code ${esc(S.code.code)} doesn't apply to the items in your bag. <a href="javascript:void 0" onclick="S.code=null;save('ks_code',null);render()">remove</a></p>`) : S.codeMsg ? `<p class="mut small">${esc(S.codeMsg)}</p>` : ""}</div>
  <div class="card" style="margin-top:8px"><div class="lbl" style="margin-top:0">Ship to</div>
   <div class="form2">${inp("name", "Full name", 'autocomplete="name"')}${inp("email", "Email", 'type="email" autocomplete="email"')}</div>
   <div class="form2">${inp("street1", "Street address", 'autocomplete="address-line1" data-addr="1"')}${inp("street2", "Apt / unit (optional)", 'autocomplete="address-line2" data-addr="1"')}</div>
@@ -169,7 +172,7 @@ function cartView() {
 async function applyCode() {
   const v = ($("#code").value || "").trim().toUpperCase(); S.codeMsg = "";
   if (!v) { S.code = null; save("ks_code", null); return render(); }
-  try { const { data, error } = await sb.rpc("check_affiliate", { p_code: v }); if (error) throw error; S.code = (data && data[0]) || null; S.codeMsg = S.code ? "" : "That code isn't active."; }
+  try { const { data, error } = await sb.rpc("check_code", { p_code: v }); if (error) throw error; S.code = data || null; S.codeMsg = S.code ? "" : "That code isn't active."; }
   catch (e) { S.code = null; S.codeMsg = "Couldn't check that code. Try again."; }
   save("ks_code", S.code); render();
 }
@@ -188,7 +191,7 @@ async function checkout() {
   if (!c.name.trim() || !/^\S+@\S+\.\S+$/.test(c.email.trim())) { S.msg = "Please add your name and email."; return render(); }
   S.busy = "pay"; S.msg = ""; save("ks_addr", S.co); render();
   try {
-    const d = await api("create", { items: bagItems(), address: S.co, name: c.name, email: c.email, phone: c.phone, code: S.code ? S.code.code : "", rate_id: S.rateId });
+    const d = await api("create", { items: bagItems(), address: S.co, name: c.name, email: c.email, phone: c.phone, code: S.code && totals().elig > 0 ? S.code.code : "", rate_id: S.rateId });
     if (d.mode === "pay" && d.url) { location.href = d.url; return; }
     S.cart = {}; save("ks_cart", {}); S.code = null; save("ks_code", null); S.rates = null; S.thanks = d.order; S.busy = false; location.hash = "thanks"; fetchProducts();
   } catch (e) { S.msg = e.message; S.busy = false; fetchProducts(); }
@@ -212,8 +215,8 @@ function stats(os) {
 function affView() {
   const a = S.aff;
   if (!a) return `<h3>Affiliate login</h3><div class="card"><div class="row"><input id="lc" placeholder="Your code" style="text-transform:uppercase"><input id="lp" placeholder="PIN" type="password"><button class="p" onclick="affLogin()">View dashboard</button></div><div class="msg">${esc(S.msg)}</div></div>`;
-  return `<h3>Hi, ${esc(a.name)}</h3><p>Your code <b>${esc(a.code)}</b> gives customers ${offLabel(a)}. You earn ${a.commission_type === "amount" ? money(a.commission) + " per order" : Number(a.commission) + "% of each order"}.</p>${stats(a.orders)}
- <div class="wrap"><table><tr><th>Date</th><th>Customer</th><th>Total</th><th>Commission</th><th>Paid out</th></tr>${a.orders.map((o) => `<tr><td>${new Date(o.ts).toLocaleDateString()}</td><td>${esc(o.name)}</td><td>${money(o.total)}</td><td>${money(o.commission)}</td><td>${o.paid ? "Yes" : "Not yet"}</td></tr>`).join("") || "<tr><td colspan=5 class=mut>No orders yet</td></tr>"}</table></div>
+  return `<h3>Hi, ${esc(a.name)}</h3>${(a.codes || []).filter((c) => c.active).map((c) => `<div class="card" style="margin-bottom:8px">Code <b>${esc(c.code)}</b> gives customers ${offLabel(c)} on ${esc(codeScope(c))}. You earn ${c.commission_type === "amount" ? money(c.commission) + " per order" : Number(c.commission) + "% of those items"}.</div>`).join("") || `<p class="mut">You don't have an active code yet.</p>`}${stats(a.orders)}
+ <div class="wrap"><table><tr><th>Date</th><th>Customer</th><th>Code</th><th>Total</th><th>Commission</th><th>Paid out</th></tr>${a.orders.map((o) => `<tr><td>${new Date(o.ts).toLocaleDateString()}</td><td>${esc(o.name)}</td><td>${esc(o.code)}</td><td>${money(o.total)}</td><td>${money(o.commission)}</td><td>${o.paid ? "Yes" : "Not yet"}</td></tr>`).join("") || "<tr><td colspan=6 class=mut>No orders yet</td></tr>"}</table></div>
  <p><button onclick="S.aff=null;render()">Log out</button></p>`;
 }
 async function affLogin() {
@@ -260,8 +263,8 @@ async function fetchProducts() {
 }
 async function fetchNews() { const { data } = await sb.from("announcements").select("*").order("created_at", { ascending: false }).limit(50); S.news = data || []; render(); }
 async function fetchAdmin() {
-  const [a, o] = await Promise.all([sb.from("affiliates").select("*").order("created_at"), sb.from("orders").select("*").order("created_at", { ascending: false }).limit(500)]);
-  S.affiliates = a.data || []; S.orders = o.data || []; render();
+  const [a, o, c] = await Promise.all([sb.from("affiliates").select("*").order("created_at"), sb.from("orders").select("*").order("created_at", { ascending: false }).limit(500), sb.from("affiliate_codes").select("*").order("created_at")]);
+  S.affiliates = a.data || []; S.orders = o.data || []; S.codes = c.data || []; render();
 }
 function setTab(t) { S.tab = t; S.msg = ""; if (t === "new") S.f = blankListing(); if (t === "orders") api("sync").then(fetchAdmin).catch(() => {}); render(); window.scrollTo(0, 0); }
 function adminView() {
@@ -275,7 +278,7 @@ function adminView() {
 function listingsAdmin() {
   const ps = S.products;
   return `<div class="row" style="margin:6px 0 12px"><h3 style="margin:0">Listings (${ps.length})</h3><button class="p" style="flex:0 0 auto" onclick="setTab('new')">+ Add listing</button></div>
- ${ps.map((p) => { const im = imgs(p)[0]; return `<div class="card line">${im ? `<img src="${esc(im)}" alt="">` : `<div class="noimg"></div>`}<div class="grow"><b>${esc(p.name)}</b> <span class="badge ${p.status}">${p.status === "active" ? (p.stock > 0 ? "Live" : "Sold out") : p.status === "draft" ? "Draft" : "Sold"}</span><div class="mut small">${esc(p.brand)} · ${money(p.price)} · ${p.stock} in stock${p.sizes ? " · " + esc(p.sizes) : ""}</div></div><div class="acts"><button onclick="editListing('${p.id}')">Edit</button><button onclick="delListing('${p.id}')">Delete</button></div></div>`; }).join("") || `<p class="mut">No listings yet. Tap “Add listing” to upload your first piece.</p>`}`;
+ ${ps.map((p) => { const im = imgs(p)[0]; return `<div class="card line">${im ? `<img src="${esc(im)}" alt="">` : `<div class="noimg"></div>`}<div class="grow"><b>${esc(p.name)}</b> <span class="badge ${p.status}">${p.status === "active" ? (p.stock > 0 ? "Live" : "Sold out") : p.status === "draft" ? "Draft" : "Sold"}</span><div class="mut small">${p.sku ? esc(p.sku) + " · " : ""}${esc(p.brand)} · ${money(p.price)} · ${p.stock} in stock${p.sizes ? " · " + esc(p.sizes) : ""}</div></div><div class="acts"><button onclick="editListing('${p.id}')">Edit</button><button onclick="delListing('${p.id}')">Delete</button></div></div>`; }).join("") || `<p class="mut">No listings yet. Tap “Add listing” to upload your first piece.</p>`}`;
 }
 function blankListing() { return { id: null, name: "", brand: "", department: "Men's", category: "", condition: "", color: "", description: "", measurements: "", tags: "", sku: "", price: "", compare_price: "", lb: "1", oz: "0", ship: "8.99", status: "active", photos: [], variants: [{ size: "", qty: 1 }], builtin: 0 }; }
 function editListing(id) {
@@ -363,7 +366,7 @@ function ordersAdmin() {
  <h3>Orders (${realOrders(os).length})</h3>${os.map((o) => { const a = o.address || {}; return `<div class="card order"><div class="row"><b>${esc(o.name)}</b><span class="badge ${o.status}" style="flex:0 0 auto">${STATUS[o.status] || o.status}</span><span class="mut small" style="text-align:right">${new Date(o.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span></div>
   <div class="mut small">${esc(o.email)}${o.phone ? " · " + esc(o.phone) : ""}</div>
   ${a.street1 ? `<div class="small">${esc(a.street1)}${a.street2 ? ", " + esc(a.street2) : ""}, ${esc(a.city)}, ${esc(a.state)} ${esc(a.zip)}</div>` : ""}
-  <div class="items">${(o.items || []).map((l) => `<div>${l.qty} × ${esc(l.name)}${l.size ? " · size " + esc(l.size) : ""} <span class="mut">${money(l.price)}</span></div>`).join("")}</div>
+  <div class="items">${(o.items || []).map((l) => `<div>${l.qty} × ${esc(l.name)}${l.size ? " · size " + esc(l.size) : ""} <span class="mut">${money(l.price)}${l.sku ? " · " + esc(l.sku) : ""}</span></div>`).join("")}</div>
   <div class="small">Items ${money(o.subtotal)}${+o.discount ? " · discount −" + money(o.discount) + (o.code ? " (" + esc(o.code) + ")" : "") : ""} · ${esc(o.shipping_service || "shipping")} ${money(o.shipping)} · <b>Total ${money(o.total)}</b></div>
   ${o.code ? `<div class="small">Affiliate ${esc(o.code)} earns ${money(o.commission)} · <label><input type="checkbox" style="width:auto" ${o.paid ? "checked" : ""} onchange="updOrder('${o.id}',{paid:this.checked})"> commission paid out</label></div>` : ""}
   ${o.tracking ? `<div class="small">Tracking: ${esc(o.tracking)}</div>` : ""}
@@ -372,31 +375,43 @@ function ordersAdmin() {
 function shipOrder(id) { const t = prompt("Tracking number (optional):", ""); if (t === null) return; updOrder(id, { status: "shipped", tracking: t.trim() }); }
 
 /* affiliates */
-async function updAff(id, d) { const { error } = await sb.from("affiliates").update(d).eq("id", id); if (error) alert(error.code === "23505" ? "That code is already in use." : "Couldn't update: " + error.message); fetchAdmin(); }
+const dbErr = (error, what) => (error.code === "23505" ? "That code is already in use." : "Couldn't " + what + ": " + error.message);
+async function updAff(id, d) { const { error } = await sb.from("affiliates").update(d).eq("id", id); if (error) alert(dbErr(error, "update")); fetchAdmin(); }
+async function updCode(id, d) { const { error } = await sb.from("affiliate_codes").update(d).eq("id", id); if (error) alert(dbErr(error, "update")); fetchAdmin(); }
+function toggleSku(id, sku) { const c = S.codes.find((x) => x.id === id); if (!c) return; const has = (c.skus || []).includes(sku); updCode(id, { skus: has ? c.skus.filter((k) => k !== sku) : (c.skus || []).concat(sku) }); }
+function skuGroup(id, prefix) { const c = S.codes.find((x) => x.id === id); if (!c) return; const g = S.products.filter((p) => p.sku && p.sku.startsWith(prefix)).map((p) => p.sku), all = g.every((k) => (c.skus || []).includes(k)); updCode(id, { skus: all ? c.skus.filter((k) => !g.includes(k)) : [...new Set((c.skus || []).concat(g))] }); }
 function affAdmin() {
-  const ty = (v, on) => `<select style="width:64px" onchange="${on}"><option value="percent" ${v === "percent" ? "selected" : ""}>%</option><option value="amount" ${v === "amount" ? "selected" : ""}>$</option></select>`;
-  const used = (c) => realOrders(S.orders).filter((o) => o.code === c);
-  const owner = S.role === "owner";
-  return `${owner ? `<h3>Add an affiliate</h3><div class="card"><div class="form2"><input id="an" placeholder="Affiliate name"><input id="ac" placeholder="CODE (what customers type)" style="text-transform:uppercase"></div>
-  <div class="form2"><div><div class="lbl">Customer gets</div><div class="pair"><input id="ad" type="number" min="0" step="0.01" placeholder="10">${`<select id="adt"><option value="percent">% off</option><option value="amount">$ off</option></select>`}</div></div><div><div class="lbl">Affiliate earns</div><div class="pair"><input id="am" type="number" min="0" step="0.01" placeholder="10"><select id="amt"><option value="percent">% of order</option><option value="amount">$ per order</option></select></div></div></div>
-  <div class="form2"><input id="ap" placeholder="PIN for their dashboard"><button class="p" onclick="addAff()">Add affiliate</button></div><div class="msg">${esc(S.msg)}</div></div>` : ""}
- <h3>Affiliates (${S.affiliates.length})</h3><div class="wrap"><table><tr><th>Name</th><th>Code</th><th>Customer discount</th><th>Commission</th><th>PIN</th><th>Orders</th><th>Earned</th><th>Active</th>${owner ? "<th>Access</th>" : ""}<th></th></tr>${S.affiliates.map((a) => { const u = used(a.code); return `<tr><td><input style="min-width:120px" value="${esc(a.name)}" onchange="updAff('${a.id}',{name:this.value.trim()})"></td><td><input style="width:110px;text-transform:uppercase" value="${esc(a.code)}" onchange="updAff('${a.id}',{code:this.value.trim().toUpperCase()})"></td>
-  <td><span class="pair"><input type="number" min="0" step="0.01" style="width:76px" value="${a.discount}" onchange="updAff('${a.id}',{discount:+this.value})">${ty(a.discount_type, `updAff('${a.id}',{discount_type:this.value})`)}</span></td>
-  <td><span class="pair"><input type="number" min="0" step="0.01" style="width:76px" value="${a.commission}" onchange="updAff('${a.id}',{commission:+this.value})">${ty(a.commission_type, `updAff('${a.id}',{commission_type:this.value})`)}</span></td>
-  <td><input style="width:80px" value="${esc(a.pin)}" onchange="updAff('${a.id}',{pin:this.value.trim()})"></td><td>${u.length}</td><td>${money(u.reduce((t, o) => t + +o.commission, 0))}</td>
-  <td><input type="checkbox" style="width:auto" ${a.active ? "checked" : ""} onchange="updAff('${a.id}',{active:this.checked})"></td>${owner ? `<td><select style="width:auto" onchange="updAff('${a.id}',{role:this.value})"><option value="affiliate" ${a.role !== "manager" ? "selected" : ""}>Affiliate</option><option value="manager" ${a.role === "manager" ? "selected" : ""}>Manager</option></select></td>` : ""}<td><button onclick="delAff('${a.id}')">Delete</button></td></tr>`; }).join("") || "<tr><td colspan=10 class=mut>No affiliates yet</td></tr>"}</table></div>
- ${owner ? `<p class="mut small">A Manager can sign in under “Team sign in” (bottom of every page) with their code and PIN. They can manage listings, orders and announcements, but can't see or change anything on this Affiliates tab.</p>` : ""}
- <p class="mut small">Affiliates see their own orders and earnings on the Affiliates page with their code and PIN.</p>`;
+  const ty = (v, on, a, b) => `<select style="width:auto" onchange="${on}"><option value="percent" ${v === "percent" ? "selected" : ""}>${a}</option><option value="amount" ${v === "amount" ? "selected" : ""}>${b}</option></select>`;
+  const skus = S.products.filter((p) => p.sku).sort((a, b) => a.sku.localeCompare(b.sku)), groups = [...new Set(skus.map((p) => p.sku.split("-")[0]))];
+  const noSku = S.products.filter((p) => !p.sku).length;
+  const codeCard = (c) => `<div class="codebox"><div class="row"><input style="text-transform:uppercase;font-weight:700" value="${esc(c.code)}" onchange="updCode('${c.id}',{code:this.value.trim().toUpperCase()})" aria-label="Code"><label class="small" style="flex:0 0 auto"><input type="checkbox" style="width:auto" ${c.active ? "checked" : ""} onchange="updCode('${c.id}',{active:this.checked})"> Active</label><button style="flex:0 0 auto" onclick="delCode('${c.id}')">Delete code</button></div>
+   <div class="form2"><div><div class="lbl">Customer gets</div><div class="pair"><input type="number" min="0" step="0.01" value="${c.discount}" onchange="updCode('${c.id}',{discount:+this.value})">${ty(c.discount_type, `updCode('${c.id}',{discount_type:this.value})`, "% off", "$ off")}</div></div><div><div class="lbl">Affiliate earns</div><div class="pair"><input type="number" min="0" step="0.01" value="${c.commission}" onchange="updCode('${c.id}',{commission:+this.value})">${ty(c.commission_type, `updCode('${c.id}',{commission_type:this.value})`, "% of items", "$ per order")}</div></div></div>
+   <div class="lbl">Works on</div><label class="small"><input type="checkbox" style="width:auto" ${c.all_products ? "checked" : ""} onchange="updCode('${c.id}',{all_products:this.checked})"> Every item in the shop</label>
+   ${c.all_products ? "" : `<div class="chips" style="margin-top:8px">${groups.map((g) => `<button class="chip" onclick="skuGroup('${c.id}','${esc(g)}-')">All ${esc(g)}</button>`).join("")}</div><div class="chips">${skus.map((p) => `<button class="chip ${(c.skus || []).includes(p.sku) ? "on" : ""}" data-sku="${esc(p.sku)}" title="${esc(p.name)}" onclick="toggleSku('${c.id}',this.dataset.sku)">${esc(p.sku)}</button>`).join("")}</div>${(c.skus || []).length ? "" : `<p class="msg small" style="padding:0">No SKUs picked, so this code doesn't discount anything yet.</p>`}`}</div>`;
+  const used = (a) => realOrders(S.orders).filter((o) => o.affiliate_id === a.id || (!o.affiliate_id && o.code && o.code === a.code));
+  return `<h3>Add an affiliate</h3><div class="card"><div class="form3" style="grid-template-columns:1fr 1fr 1fr"><input id="an" placeholder="Name"><input id="ac" placeholder="Login code" style="text-transform:uppercase"><input id="ap" placeholder="PIN"></div>
+  <div class="row" style="margin-top:8px"><button class="p" onclick="addAff()">Add affiliate</button></div><div class="msg">${esc(S.msg)}</div><p class="mut small">The login code and PIN are what they use to sign in. Discount codes are added below, as many as you want per affiliate.</p></div>
+ <h3>Affiliates (${S.affiliates.length})</h3>${S.affiliates.map((a) => { const u = used(a), cs = S.codes.filter((c) => c.affiliate_id === a.id); return `<div class="card" style="margin-bottom:12px">
+  <div class="form3" style="grid-template-columns:1fr 1fr 1fr"><div><div class="lbl" style="margin-top:0">Name</div><input value="${esc(a.name)}" onchange="updAff('${a.id}',{name:this.value.trim()})"></div><div><div class="lbl" style="margin-top:0">Login code</div><input style="text-transform:uppercase" value="${esc(a.code)}" onchange="updAff('${a.id}',{code:this.value.trim().toUpperCase()})"></div><div><div class="lbl" style="margin-top:0">PIN</div><input value="${esc(a.pin)}" onchange="updAff('${a.id}',{pin:this.value.trim()})"></div></div>
+  <div class="row small" style="margin-top:10px"><span>${u.length} order${u.length === 1 ? "" : "s"} · earned ${money(u.reduce((t, o) => t + +o.commission, 0))}</span><label style="flex:0 0 auto"><input type="checkbox" style="width:auto" ${a.active ? "checked" : ""} onchange="updAff('${a.id}',{active:this.checked})"> Active</label><select style="width:auto;flex:0 0 auto" onchange="updAff('${a.id}',{role:this.value})" aria-label="Access"><option value="affiliate" ${a.role !== "manager" ? "selected" : ""}>Affiliate</option><option value="manager" ${a.role === "manager" ? "selected" : ""}>Manager</option></select><button style="flex:0 0 auto" onclick="delAff('${a.id}')">Delete affiliate</button></div>
+  <div class="lbl">Discount codes (${cs.length})</div>${cs.map(codeCard).join("") || `<p class="mut small">No codes yet.</p>`}
+  <div class="row" style="margin-top:8px"><input id="nc-${a.id}" placeholder="NEW CODE" style="text-transform:uppercase"><button style="flex:0 0 auto" onclick="addCode('${a.id}')">+ Add code</button></div></div>`; }).join("") || `<p class="mut">No affiliates yet.</p>`}
+ ${noSku ? `<p class="mut small">${noSku} listing${noSku > 1 ? "s have" : " has"} no SKU, so only “Every item” codes can discount ${noSku > 1 ? "them" : "it"}. Add a SKU on the listing to target it.</p>` : ""}
+ <p class="mut small">A code only takes money off the SKUs picked for it. “$ off” is taken once per order, and never more than the price of the matching items. A Manager can sign in under “Team sign in” but can't see this tab.</p>`;
 }
 async function addAff() {
   const code = $("#ac").value.trim().toUpperCase(), name = $("#an").value.trim();
-  if (!code || !name) { S.msg = "Add a name and a code."; return render(); }
-  const dt = $("#adt").value, d = +$("#ad").value || 0;
-  if (dt === "percent" && d > 100) { S.msg = "A percent discount can't be more than 100."; return render(); }
-  const { error } = await sb.from("affiliates").insert({ name, code, discount: d, discount_type: dt, commission: +$("#am").value || 0, commission_type: $("#amt").value, pin: $("#ap").value.trim(), active: true });
-  S.msg = error ? (error.code === "23505" ? "That code is already in use." : "Couldn't add: " + error.message) : ""; fetchAdmin();
+  if (!code || !name) { S.msg = "Add a name and a login code."; return render(); }
+  const { error } = await sb.from("affiliates").insert({ name, code, pin: $("#ap").value.trim(), active: true });
+  S.msg = error ? dbErr(error, "add") : ""; fetchAdmin();
 }
-async function delAff(id) { if (!confirm("Delete this affiliate? Their past orders stay on record.")) return; await sb.from("affiliates").delete().eq("id", id); fetchAdmin(); }
+async function addCode(affId) {
+  const el = document.getElementById("nc-" + affId), code = (el.value || "").trim().toUpperCase(); if (!code) return;
+  const { error } = await sb.from("affiliate_codes").insert({ affiliate_id: affId, code });
+  if (error) alert(dbErr(error, "add")); fetchAdmin();
+}
+async function delCode(id) { if (!confirm("Delete this code? Customers won't be able to use it any more.")) return; await sb.from("affiliate_codes").delete().eq("id", id); fetchAdmin(); }
+async function delAff(id) { if (!confirm("Delete this affiliate and all their codes? Their past orders stay on record.")) return; await sb.from("affiliates").delete().eq("id", id); fetchAdmin(); }
 
 /* announcements */
 function newsAdmin() {
@@ -437,6 +452,7 @@ window.addEventListener("hashchange", () => { S.msg = ""; S.sel = view() === "sh
   }
   if (cancelled) { S.msg = "Checkout cancelled. Your bag is still here."; api("cancel", { order_id: cancelled }).catch(() => {}).finally(fetchProducts); }
   api("status").then((d) => { S.pay = d; render(); }).catch(() => {});
+  if (S.code) sb.rpc("check_code", { p_code: S.code.code }).then((r) => { if (!r.error) { S.code = r.data || null; save("ks_code", S.code); render(); } });
   fetchNews();
   await fetchProducts();
   await initAuth(); render();
