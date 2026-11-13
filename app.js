@@ -104,17 +104,17 @@ function slideStep(d) { const n = VIDS.length; slideTo((((S.slide || 0) + d) % n
 function slideNext() { slideStep(1); }
 function toggleSound() { S.muted = S.muted === false ? true : false; document.querySelectorAll(".slides video").forEach((v) => (v.muted = S.muted)); render(); }
 function homeView() {
-  const i = (S.slide || 0) % VIDS.length;
+  const i = (S.slide || 0) % VIDS.length, news = S.news.filter((a) => a.active);
   return `<div class="hero"><h2>Homepage</h2><p class="mut" style="max-width:560px;margin:8px auto 0;line-height:1.5">Kulture Shop connects designers and vendors, bringing trendy vintage and designer clothing together in one place.</p></div>
+ ${news.length ? `<h3 class="grp">Announcements</h3>${news.map((a) => `<div class="card news">${a.title ? `<b>${esc(a.title)}</b>` : ""}<p class="desc">${esc(a.body)}</p><div class="mut small">${new Date(a.created_at).toLocaleDateString([], { dateStyle: "medium" })}</div></div>`).join("")}` : ""}
+ <h3 class="grp">Shop</h3>
+ ${shopView()}
+ <h3 class="grp">Lookbook</h3>
  <div class="slideshow"><div class="slides">${VIDS.map((s, k) => `<video src="${s}" ${S.muted === false ? "" : "muted"} playsinline preload="auto" ${k === i ? "autoplay" : ""} class="${k === i ? "on" : ""}" onended="slideNext()"></video>`).join("")}</div>
  <button class="nav l" onclick="slideStep(-1)" aria-label="Previous">‹</button><button class="nav r" onclick="slideStep(1)" aria-label="Next">›</button>
  <button class="soundbtn" onclick="toggleSound()">${S.muted === false ? "🔊 Sound on · tap to mute" : "🔇 Muted · tap for sound"}</button>
  <div class="dots">${VIDS.map((_, k) => `<span class="${k === i ? "on" : ""}" onclick="slideTo(${k})"></span>`).join("")}</div></div>
- <p class="handle">Model: <a href="https://instagram.com/miszkira" target="_blank" rel="noopener">@miszkira</a> on Instagram</p>
- <h3 class="grp">Announcements</h3>
- ${S.news.filter((a) => a.active).map((a) => `<div class="card news">${a.title ? `<b>${esc(a.title)}</b>` : ""}<p class="desc">${esc(a.body)}</p><div class="mut small">${new Date(a.created_at).toLocaleDateString([], { dateStyle: "medium" })}</div></div>`).join("") || `<div class="card"><div class="mut">No announcements yet. Check back soon.</div></div>`}
- <h3 class="grp">Shop</h3>
- ${shopView()}`;
+ <p class="handle">Model: <a href="https://instagram.com/miszkira" target="_blank" rel="noopener">@miszkira</a> on Instagram</p>`;
 }
 function detailView() {
   const p = S.products.find((x) => x.id === S.sel); if (!p) { S.sel = null; return shopView(); }
