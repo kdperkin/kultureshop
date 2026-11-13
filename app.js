@@ -265,9 +265,9 @@ async function fetchAdmin() {
 }
 function setTab(t) { S.tab = t; S.msg = ""; if (t === "new") S.f = blankListing(); if (t === "orders") api("sync").then(fetchAdmin).catch(() => {}); render(); window.scrollTo(0, 0); }
 function adminView() {
-  const tabs = [["listings", "Listings"], ["new", S.f && S.f.id ? "Edit listing" : "Add listing"], ["orders", "Orders"], ["affiliates", "Affiliates"], ["news", "Announcements"]];
+  const tabs = [["listings", "Listings"], ["new", S.f && S.f.id ? "Edit listing" : "Add listing"], ["orders", "Orders"]].concat(S.role === "owner" ? [["affiliates", "Affiliates"]] : [], [["news", "Announcements"]]);
   const head = `<div class="cats" style="justify-content:flex-start">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" onclick="setTab('${k}')">${t}</button>`).join("")}<button onclick="signOut()">Sign out</button></div>`;
-  const body = S.tab === "new" ? listingForm() : S.tab === "orders" ? ordersAdmin() : S.tab === "affiliates" ? affAdmin() : S.tab === "news" ? newsAdmin() : listingsAdmin();
+  const body = S.tab === "new" ? listingForm() : S.tab === "orders" ? ordersAdmin() : S.tab === "affiliates" && S.role === "owner" ? affAdmin() : S.tab === "news" ? newsAdmin() : listingsAdmin();
   return head + body;
 }
 
@@ -385,7 +385,7 @@ function affAdmin() {
   <td><span class="pair"><input type="number" min="0" step="0.01" style="width:76px" value="${a.commission}" onchange="updAff('${a.id}',{commission:+this.value})">${ty(a.commission_type, `updAff('${a.id}',{commission_type:this.value})`)}</span></td>
   <td><input style="width:80px" value="${esc(a.pin)}" onchange="updAff('${a.id}',{pin:this.value.trim()})"></td><td>${u.length}</td><td>${money(u.reduce((t, o) => t + +o.commission, 0))}</td>
   <td><input type="checkbox" style="width:auto" ${a.active ? "checked" : ""} onchange="updAff('${a.id}',{active:this.checked})"></td>${owner ? `<td><select style="width:auto" onchange="updAff('${a.id}',{role:this.value})"><option value="affiliate" ${a.role !== "manager" ? "selected" : ""}>Affiliate</option><option value="manager" ${a.role === "manager" ? "selected" : ""}>Manager</option></select></td>` : ""}<td><button onclick="delAff('${a.id}')">Delete</button></td></tr>`; }).join("") || "<tr><td colspan=10 class=mut>No affiliates yet</td></tr>"}</table></div>
- ${owner ? `<p class="mut small">A Manager can sign in on the Admin page with their code and PIN and do everything you can, except add affiliates or change who is a manager.</p>` : ""}
+ ${owner ? `<p class="mut small">A Manager can sign in under “Team sign in” (bottom of every page) with their code and PIN. They can manage listings, orders and announcements, but can't see or change anything on this Affiliates tab.</p>` : ""}
  <p class="mut small">Affiliates see their own orders and earnings on the Affiliates page with their code and PIN.</p>`;
 }
 async function addAff() {
@@ -425,7 +425,7 @@ document.addEventListener("input", (e) => {
 window.addEventListener("hashchange", () => { S.msg = ""; S.sel = view() === "shop" ? S.sel : null; render(); window.scrollTo(0, 0); });
 
 (async () => {
-  const foot = document.createElement("footer"); foot.innerHTML = `<a href="#admin">Admin</a>`; document.body.appendChild(foot);
+  const foot = document.createElement("footer"); foot.innerHTML = `<a href="#admin">Admin</a> &nbsp;·&nbsp; <a href="#admin">Team sign in</a>`; document.body.appendChild(foot);
   render();
   if (!sb) { S.loaded = true; S.err = "The shop couldn't load right now. Please refresh."; return render(); }
   const q = new URLSearchParams(location.search), paid = q.get("paid"), cancelled = q.get("cancelled");
