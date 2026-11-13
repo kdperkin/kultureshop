@@ -19,7 +19,7 @@ Boutique — Vintage & Designer Goods. Hosted on Netlify, which deploys the `mai
 - **Payments** go through Stripe Checkout (cards, Apple Pay, Google Pay). If the Stripe key is ever removed, orders are saved as "Needs payment" requests instead.
 - **Managers**: the owner can set an affiliate's access to "Manager" in the Affiliates tab. A manager signs in under "Team sign in" on the admin page with their code and PIN and can manage listings, orders and announcements. Managers cannot see, add, edit or delete affiliates; the Affiliates tab is owner-only. Five wrong PIN tries locks that login for 15 minutes.
 - **Affiliates and codes**: each affiliate can have several discount codes (`affiliate_codes` table). Every code has its own percent or dollar discount and commission, and only discounts the product SKUs picked for it (or every item, if that box is ticked). Affiliates view their own orders at `/#affiliate` with their login code and PIN.
-- **SKUs**: one per piece/color, e.g. `NKM-BLK` (Nike Men), `ALO-RED` (Alo), `NKK-ORG` (Nike Kids Tech). Set on each listing.
+- **SKUs and SKU categories**: one SKU per piece/color. Each SKU category (`sku_groups` table, managed in the admin's SKU categories tab) has initials every SKU in it starts with: `NKM` Nike Men, `ALO` Alo, `NKK` Nike Kids Tech. A code can cover whole categories, single SKUs, or everything.
 
 ## Keys
 

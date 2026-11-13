@@ -16,7 +16,7 @@ const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } cat
 
 const S = {
   msg2: "",
-  muted: true, slide: 0, products: [], affiliates: [], codes: [], orders: [], news: [], loaded: false, err: "",
+  muted: true, slide: 0, products: [], affiliates: [], codes: [], groups: [], orders: [], news: [], loaded: false, err: "",
   cart: load("ks_cart", {}), cat: "All", sel: null, idx: 0, size: "", msg: "",
   admin: false, role: null, user: null, tab: "listings", f: null, busy: false, pay: { payments: false },
   code: load("ks_code", null), codeMsg: "",
@@ -32,8 +32,9 @@ const imgs = (p) => { if (!p) return []; if (Array.isArray(p.photos) && p.photos
 const variants = (p) => (Array.isArray(p.variants) ? p.variants : []);
 const qtyOf = (p, size) => { const v = variants(p); if (!v.length) return p.stock || 0; const m = v.find((x) => x.size === size); return m ? Number(m.qty) || 0 : 0; };
 const deptOf = (p) => (DEPTS.includes(p.department) ? p.department : "Unisex");
-const codeFits = (c, p) => !!c && (c.all_products || (!!p.sku && (c.skus || []).includes(p.sku)));
-const codeScope = (c) => (c.all_products ? "all items" : (c.skus || []).length ? (c.skus || []).map((k) => { const p = S.products.find((x) => x.sku === k); return p ? p.name : k; }).join(", ") : "no items yet");
+const groupOfSku = (sku) => S.groups.find((g) => sku && sku.startsWith(g.prefix + "-"));
+const codeFits = (c, p) => !!c && (c.all_products || (!!p.sku && ((c.skus || []).includes(p.sku) || (c.prefixes || []).some((x) => p.sku.startsWith(x + "-")))));
+const codeScope = (c) => { if (c.all_products) return "all items"; const a = (c.prefixes || []).map((x) => { const g = S.groups.find((y) => y.prefix === x); return "all " + (g ? g.name : x); }).concat((c.skus || []).map((k) => { const p = S.products.find((x) => x.sku === k); return p ? p.name : k; })); return a.length ? a.join(", ") : "no items yet"; };
 const offLabel = (a) => (a.discount_type === "amount" ? money(a.discount) + " off" : Number(a.discount) + "% off");
 
 async function api(action, body, fn) {
@@ -261,6 +262,7 @@ async function fetchProducts() {
   const { data, error } = await sb.from("products").select("*").order("created_at", { ascending: false });
   S.loaded = true; S.err = error ? "The shop couldn't load right now. Please refresh." : ""; if (!error) S.products = data || []; render();
 }
+async function fetchGroups() { const { data } = await sb.from("sku_groups").select("*").order("name"); S.groups = data || []; render(); }
 async function fetchNews() { const { data } = await sb.from("announcements").select("*").order("created_at", { ascending: false }).limit(50); S.news = data || []; render(); }
 async function fetchAdmin() {
   const [a, o, c] = await Promise.all([sb.from("affiliates").select("*").order("created_at"), sb.from("orders").select("*").order("created_at", { ascending: false }).limit(500), sb.from("affiliate_codes").select("*").order("created_at")]);
@@ -268,9 +270,9 @@ async function fetchAdmin() {
 }
 function setTab(t) { S.tab = t; S.msg = ""; if (t === "new") S.f = blankListing(); if (t === "orders") api("sync").then(fetchAdmin).catch(() => {}); render(); window.scrollTo(0, 0); }
 function adminView() {
-  const tabs = [["listings", "Listings"], ["new", S.f && S.f.id ? "Edit listing" : "Add listing"], ["orders", "Orders"]].concat(S.role === "owner" ? [["affiliates", "Affiliates"]] : [], [["news", "Announcements"]]);
+  const tabs = [["listings", "Listings"], ["new", S.f && S.f.id ? "Edit listing" : "Add listing"], ["cats", "SKU categories"], ["orders", "Orders"]].concat(S.role === "owner" ? [["affiliates", "Affiliates"]] : [], [["news", "Announcements"]]);
   const head = `<div class="cats" style="justify-content:flex-start">${tabs.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" onclick="setTab('${k}')">${t}</button>`).join("")}<button onclick="signOut()">Sign out</button></div>`;
-  const body = S.tab === "new" ? listingForm() : S.tab === "orders" ? ordersAdmin() : S.tab === "affiliates" && S.role === "owner" ? affAdmin() : S.tab === "news" ? newsAdmin() : listingsAdmin();
+  const body = S.tab === "new" ? listingForm() : S.tab === "orders" ? ordersAdmin() : S.tab === "affiliates" && S.role === "owner" ? affAdmin() : S.tab === "news" ? newsAdmin() : S.tab === "cats" ? catsAdmin() : listingsAdmin();
   return head + body;
 }
 
@@ -308,11 +310,22 @@ function listingForm() {
  <div class="card" style="margin-top:8px"><div class="form2"><div><div class="lbl" style="margin-top:0">Price ($)</div>${inp("price", "0.00", 'type="number" step="0.01" min="0" inputmode="decimal"')}</div><div><div class="lbl" style="margin-top:0">Original price <span class="mut">(optional, shown crossed out)</span></div>${inp("compare_price", "0.00", 'type="number" step="0.01" min="0" inputmode="decimal"')}</div></div>
   <div class="lbl">Package weight <span class="mut">· sets the USPS shipping price</span></div><div class="form3">${inp("lb", "lb", 'type="number" min="0" inputmode="numeric" aria-label="Pounds"')}${inp("oz", "oz", 'type="number" min="0" step="0.1" inputmode="decimal" aria-label="Ounces"')}<span class="mut small" style="align-self:center">lb / oz</span></div>
   <p class="mut small">Rough guide: tee 8 oz · hoodie 1 lb 8 oz · jeans 1 lb 8 oz · tracksuit set 2 lb.</p>
-  <div class="form2"><div><div class="lbl">Backup flat shipping ($)</div>${inp("ship", "8.99", 'type="number" step="0.01" min="0" inputmode="decimal"')}</div><div><div class="lbl">SKU <span class="mut">(optional)</span></div>${inp("sku", "Your own code")}</div></div>
+  <div class="form2"><div><div class="lbl">Backup flat shipping ($)</div>${inp("ship", "8.99", 'type="number" step="0.01" min="0" inputmode="decimal"')}</div><div><div class="lbl">SKU category</div><select onchange="pickGroup(this.value)"><option value="">No category</option>${S.groups.map((g) => `<option value="${esc(g.prefix)}" ${f.sku && f.sku.toUpperCase().startsWith(g.prefix + "-") ? "selected" : ""}>${esc(g.name)} (${esc(g.prefix)})</option>`).join("")}</select></div></div>
+  <div class="lbl">SKU <span class="mut">· filled in when you pick a category; codes for that category will cover this piece</span></div>${inp("sku", "e.g. NKM-BLK", 'style="text-transform:uppercase"')}
   <div class="lbl">Visibility</div><select data-f="status"><option value="active" ${f.status === "active" ? "selected" : ""}>Live in shop</option><option value="draft" ${f.status === "draft" ? "selected" : ""}>Draft (hidden)</option><option value="sold" ${f.status === "sold" ? "selected" : ""}>Marked sold</option></select></div>
  <div class="msg">${esc(S.msg)}</div>
  <div class="row"><button class="p" onclick="saveListing()" ${S.busy ? "disabled" : ""}>${S.busy === "save" ? "Saving…" : f.id ? "Save changes" : "Post listing"}</button><button onclick="S.f=null;setTab('listings')">Cancel</button></div>`;
 }
+const COLOR3 = { black: "BLK", grey: "GRY", gray: "GRY", green: "GRN", pink: "PNK", orange: "ORG", blue: "BLU", red: "RED", white: "WHT", brown: "BRN", purple: "PRP", yellow: "YLW", navy: "NVY", cream: "CRM", beige: "BGE", tan: "TAN", silver: "SLV", gold: "GLD", multi: "MLT" };
+function genSku(prefix) {
+  const f = S.f, taken = new Set(S.products.filter((p) => p.id !== f.id && p.sku).map((p) => p.sku.toUpperCase()));
+  const col = (f.color || "").trim().toLowerCase().split(/[\s,/]+/)[0];
+  let tail = col ? COLOR3[col] || col.replace(/[^a-z0-9]/g, "").slice(0, 3).toUpperCase() : "";
+  if (!tail) { let n = 1; while (taken.has(prefix + "-" + String(n).padStart(3, "0"))) n++; return prefix + "-" + String(n).padStart(3, "0"); }
+  let sku = prefix + "-" + tail, n = 2; while (taken.has(sku)) sku = prefix + "-" + tail + n++;
+  return sku;
+}
+function pickGroup(prefix) { S.f.sku = prefix ? genSku(prefix) : ""; render(); }
 function addSize(s) { const v = S.f.variants; if (v.length === 1 && !v[0].size && s) v[0].size = s; else v.push({ size: s, qty: 1 }); render(); }
 function movePhoto(i, d) { const a = S.f.photos; [a[i], a[i + d]] = [a[i + d], a[i]]; render(); }
 function rmPhoto(i) { S.f.photos.splice(i, 1); render(); }
@@ -343,7 +356,9 @@ async function saveListing() {
   if (f.price === "" || isNaN(+f.price)) { S.msg = "Add a price."; return render(); }
   if (!vs.length) { S.msg = "Add at least one size (use “One size” if it doesn't have sizes)."; return render(); }
   if (new Set(vs.map((v) => v.size)).size !== vs.length) { S.msg = "Each size should only be listed once."; return render(); }
-  const row = { name: f.name.trim(), brand: f.brand.trim(), department: f.department, category: f.category, condition: f.condition, color: f.color.trim(), description: f.description.trim(), measurements: f.measurements.trim(), tags: f.tags.trim(), sku: f.sku.trim(), price: +f.price, compare_price: f.compare_price === "" ? null : +f.compare_price, weight_oz: Math.max(1, (+f.lb || 0) * 16 + (+f.oz || 0)), ship: f.ship === "" ? null : +f.ship, status: f.status, photos: f.photos, variants: vs };
+  const dupe = f.sku.trim() && S.products.find((p) => p.id !== f.id && (p.sku || "").toUpperCase() === f.sku.trim().toUpperCase());
+  if (dupe) { S.msg = "SKU " + f.sku.trim().toUpperCase() + " is already used by “" + dupe.name + "”."; return render(); }
+  const row = { name: f.name.trim(), brand: f.brand.trim(), department: f.department, category: f.category, condition: f.condition, color: f.color.trim(), description: f.description.trim(), measurements: f.measurements.trim(), tags: f.tags.trim(), sku: f.sku.trim().toUpperCase(), price: +f.price, compare_price: f.compare_price === "" ? null : +f.compare_price, weight_oz: Math.max(1, (+f.lb || 0) * 16 + (+f.oz || 0)), ship: f.ship === "" ? null : +f.ship, status: f.status, photos: f.photos, variants: vs };
   S.busy = "save"; S.msg = ""; render();
   const q = f.id ? sb.from("products").update(row).eq("id", f.id) : sb.from("products").insert(row);
   const { error } = await q; S.busy = false;
@@ -379,15 +394,16 @@ const dbErr = (error, what) => (error.code === "23505" ? "That code is already i
 async function updAff(id, d) { const { error } = await sb.from("affiliates").update(d).eq("id", id); if (error) alert(dbErr(error, "update")); fetchAdmin(); }
 async function updCode(id, d) { const { error } = await sb.from("affiliate_codes").update(d).eq("id", id); if (error) alert(dbErr(error, "update")); fetchAdmin(); }
 function toggleSku(id, sku) { const c = S.codes.find((x) => x.id === id); if (!c) return; const has = (c.skus || []).includes(sku); updCode(id, { skus: has ? c.skus.filter((k) => k !== sku) : (c.skus || []).concat(sku) }); }
-function skuGroup(id, prefix) { const c = S.codes.find((x) => x.id === id); if (!c) return; const g = S.products.filter((p) => p.sku && p.sku.startsWith(prefix)).map((p) => p.sku), all = g.every((k) => (c.skus || []).includes(k)); updCode(id, { skus: all ? c.skus.filter((k) => !g.includes(k)) : [...new Set((c.skus || []).concat(g))] }); }
+function togglePrefix(id, x) { const c = S.codes.find((y) => y.id === id); if (!c) return; const has = (c.prefixes || []).includes(x); updCode(id, has ? { prefixes: c.prefixes.filter((k) => k !== x) } : { prefixes: (c.prefixes || []).concat(x), skus: (c.skus || []).filter((k) => !k.startsWith(x + "-")) }); }
 function affAdmin() {
   const ty = (v, on, a, b) => `<select style="width:auto" onchange="${on}"><option value="percent" ${v === "percent" ? "selected" : ""}>${a}</option><option value="amount" ${v === "amount" ? "selected" : ""}>${b}</option></select>`;
-  const skus = S.products.filter((p) => p.sku).sort((a, b) => a.sku.localeCompare(b.sku)), groups = [...new Set(skus.map((p) => p.sku.split("-")[0]))];
+  const skus = S.products.filter((p) => p.sku).sort((a, b) => a.sku.localeCompare(b.sku));
   const noSku = S.products.filter((p) => !p.sku).length;
   const codeCard = (c) => `<div class="codebox"><div class="row"><input style="text-transform:uppercase;font-weight:700" value="${esc(c.code)}" onchange="updCode('${c.id}',{code:this.value.trim().toUpperCase()})" aria-label="Code"><label class="small" style="flex:0 0 auto"><input type="checkbox" style="width:auto" ${c.active ? "checked" : ""} onchange="updCode('${c.id}',{active:this.checked})"> Active</label><button style="flex:0 0 auto" onclick="delCode('${c.id}')">Delete code</button></div>
    <div class="form2"><div><div class="lbl">Customer gets</div><div class="pair"><input type="number" min="0" step="0.01" value="${c.discount}" onchange="updCode('${c.id}',{discount:+this.value})">${ty(c.discount_type, `updCode('${c.id}',{discount_type:this.value})`, "% off", "$ off")}</div></div><div><div class="lbl">Affiliate earns</div><div class="pair"><input type="number" min="0" step="0.01" value="${c.commission}" onchange="updCode('${c.id}',{commission:+this.value})">${ty(c.commission_type, `updCode('${c.id}',{commission_type:this.value})`, "% of items", "$ per order")}</div></div></div>
    <div class="lbl">Works on</div><label class="small"><input type="checkbox" style="width:auto" ${c.all_products ? "checked" : ""} onchange="updCode('${c.id}',{all_products:this.checked})"> Every item in the shop</label>
-   ${c.all_products ? "" : `<div class="chips" style="margin-top:8px">${groups.map((g) => `<button class="chip" onclick="skuGroup('${c.id}','${esc(g)}-')">All ${esc(g)}</button>`).join("")}</div><div class="chips">${skus.map((p) => `<button class="chip ${(c.skus || []).includes(p.sku) ? "on" : ""}" data-sku="${esc(p.sku)}" title="${esc(p.name)}" onclick="toggleSku('${c.id}',this.dataset.sku)">${esc(p.sku)}</button>`).join("")}</div>${(c.skus || []).length ? "" : `<p class="msg small" style="padding:0">No SKUs picked, so this code doesn't discount anything yet.</p>`}`}</div>`;
+   ${c.all_products ? "" : `<div class="lbl">Whole categories</div><div class="chips">${S.groups.map((g) => `<button class="chip ${(c.prefixes || []).includes(g.prefix) ? "on" : ""}" data-x="${esc(g.prefix)}" onclick="togglePrefix('${c.id}',this.dataset.x)">${esc(g.name)} (${esc(g.prefix)})</button>`).join("") || `<span class="mut small">No SKU categories yet. Add them in the SKU categories tab.</span>`}</div>
+   <div class="lbl">Or single pieces</div><div class="chips">${skus.map((p) => { const cov = (c.prefixes || []).some((x) => p.sku.startsWith(x + "-")); return `<button class="chip ${cov || (c.skus || []).includes(p.sku) ? "on" : ""}" ${cov ? "disabled" : ""} data-sku="${esc(p.sku)}" title="${esc(p.name)}" onclick="toggleSku('${c.id}',this.dataset.sku)">${esc(p.sku)}</button>`; }).join("")}</div>${(c.skus || []).length || (c.prefixes || []).length ? "" : `<p class="msg small" style="padding:0">Nothing picked, so this code doesn't discount anything yet.</p>`}`}</div>`;
   const used = (a) => realOrders(S.orders).filter((o) => o.affiliate_id === a.id || (!o.affiliate_id && o.code && o.code === a.code));
   return `<h3>Add an affiliate</h3><div class="card"><div class="form3" style="grid-template-columns:1fr 1fr 1fr"><input id="an" placeholder="Name"><input id="ac" placeholder="Login code" style="text-transform:uppercase"><input id="ap" placeholder="PIN"></div>
   <div class="row" style="margin-top:8px"><button class="p" onclick="addAff()">Add affiliate</button></div><div class="msg">${esc(S.msg)}</div><p class="mut small">The login code and PIN are what they use to sign in. Discount codes are added below, as many as you want per affiliate.</p></div>
@@ -397,7 +413,7 @@ function affAdmin() {
   <div class="lbl">Discount codes (${cs.length})</div>${cs.map(codeCard).join("") || `<p class="mut small">No codes yet.</p>`}
   <div class="row" style="margin-top:8px"><input id="nc-${a.id}" placeholder="NEW CODE" style="text-transform:uppercase"><button style="flex:0 0 auto" onclick="addCode('${a.id}')">+ Add code</button></div></div>`; }).join("") || `<p class="mut">No affiliates yet.</p>`}
  ${noSku ? `<p class="mut small">${noSku} listing${noSku > 1 ? "s have" : " has"} no SKU, so only “Every item” codes can discount ${noSku > 1 ? "them" : "it"}. Add a SKU on the listing to target it.</p>` : ""}
- <p class="mut small">A code only takes money off the SKUs picked for it. “$ off” is taken once per order, and never more than the price of the matching items. A Manager can sign in under “Team sign in” but can't see this tab.</p>`;
+ <p class="mut small">A code only takes money off the categories or pieces picked for it. Picking a whole category also covers pieces you add to it later. “$ off” is taken once per order, and never more than the price of the matching items. A Manager can sign in under “Team sign in” but can't see this tab.</p>`;
 }
 async function addAff() {
   const code = $("#ac").value.trim().toUpperCase(), name = $("#an").value.trim();
@@ -412,6 +428,24 @@ async function addCode(affId) {
 }
 async function delCode(id) { if (!confirm("Delete this code? Customers won't be able to use it any more.")) return; await sb.from("affiliate_codes").delete().eq("id", id); fetchAdmin(); }
 async function delAff(id) { if (!confirm("Delete this affiliate and all their codes? Their past orders stay on record.")) return; await sb.from("affiliates").delete().eq("id", id); fetchAdmin(); }
+
+/* SKU categories */
+function catsAdmin() {
+  const loose = S.products.filter((p) => !groupOfSku(p.sku));
+  return `<h3>Add a SKU category</h3><div class="card"><div class="form2"><input id="gn" placeholder="Category name, e.g. Vintage Tees"><input id="gp" placeholder="Initials, e.g. VTT" maxlength="5" style="text-transform:uppercase"></div>
+  <div class="row" style="margin-top:8px"><button class="p" onclick="addGroup()">Add category</button></div><div class="msg">${esc(S.msg)}</div><p class="mut small">Every SKU in a category starts with its initials, like NKM-BLK. A discount code can then cover the whole category at once.</p></div>
+ <h3>SKU categories (${S.groups.length})</h3>${S.groups.map((g) => { const ps = S.products.filter((p) => p.sku && p.sku.startsWith(g.prefix + "-")), cs = S.codes.filter((c) => (c.prefixes || []).includes(g.prefix)); return `<div class="card" style="margin-bottom:8px"><div class="row"><b style="flex:0 0 auto">${esc(g.prefix)}</b><input value="${esc(g.name)}" data-x="${esc(g.prefix)}" onchange="updGroup(this.dataset.x,this.value)" aria-label="Category name"><button style="flex:0 0 auto" data-x="${esc(g.prefix)}" onclick="delGroup(this.dataset.x)">Delete</button></div>
+  <div class="mut small" style="margin-top:6px">${ps.length} piece${ps.length === 1 ? "" : "s"}${ps.length ? ": " + ps.map((p) => esc(p.sku)).sort().join(", ") : ""}</div>${S.role === "owner" ? `<div class="mut small">${cs.length ? "Codes covering this category: " + cs.map((c) => esc(c.code)).join(", ") : "No codes cover this whole category."}</div>` : ""}</div>`; }).join("") || `<p class="mut">No categories yet.</p>`}
+ ${loose.length ? `<h3>Pieces not in a category (${loose.length})</h3><div class="card"><div class="mut small">${loose.map((p) => esc(p.name) + (p.sku ? " (" + esc(p.sku) + ")" : "")).join(" · ")}</div><p class="mut small">Open the piece under Listings → Edit and pick a SKU category.</p></div>` : ""}`;
+}
+async function addGroup() {
+  const name = $("#gn").value.trim(), prefix = $("#gp").value.trim().toUpperCase();
+  if (!name || !/^[A-Z0-9]{2,5}$/.test(prefix)) { S.msg = "Add a name and 2 to 5 letters or numbers for the initials."; return render(); }
+  if (S.groups.some((g) => g.prefix === prefix)) { S.msg = "Those initials are already used."; return render(); }
+  const { error } = await sb.from("sku_groups").insert({ prefix, name }); S.msg = error ? "Couldn't add: " + error.message : ""; fetchGroups();
+}
+async function updGroup(prefix, name) { if (!name.trim()) return fetchGroups(); await sb.from("sku_groups").update({ name: name.trim() }).eq("prefix", prefix); fetchGroups(); }
+async function delGroup(prefix) { if (!confirm("Delete category " + prefix + "? Pieces keep their SKUs, but codes will stop covering this category as a whole.")) return; await sb.from("sku_groups").delete().eq("prefix", prefix); fetchGroups(); }
 
 /* announcements */
 function newsAdmin() {
@@ -453,7 +487,7 @@ window.addEventListener("hashchange", () => { S.msg = ""; S.sel = view() === "sh
   if (cancelled) { S.msg = "Checkout cancelled. Your bag is still here."; api("cancel", { order_id: cancelled }).catch(() => {}).finally(fetchProducts); }
   api("status").then((d) => { S.pay = d; render(); }).catch(() => {});
   if (S.code) sb.rpc("check_code", { p_code: S.code.code }).then((r) => { if (!r.error) { S.code = r.data || null; save("ks_code", S.code); render(); } });
-  fetchNews();
+  fetchNews(); fetchGroups();
   await fetchProducts();
   await initAuth(); render();
 })();
