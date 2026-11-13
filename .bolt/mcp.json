@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "composio": {
+      "enabled": false
+    },
+    "sentry": {
+      "enabled": true
+    }
+  }
+}
