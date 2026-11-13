@@ -271,7 +271,10 @@ async function custAuth() {
     : await sb.auth.signInWithPassword({ email, password });
   S.busy = false;
   if (res.error) { S.msg = up ? res.error.message : "That email or password didn't work."; return render(); }
-  if (up && !res.data.session) { S.accMode = "in"; S.msg = "Check your email to confirm your account, then sign in here."; return render(); }
+  if (up && !res.data.session) {
+    const again = await sb.auth.signInWithPassword({ email, password });
+    if (again.error) { S.msg = "Your account was created, but we couldn't sign you in. Try signing in."; S.accMode = "in"; return render(); }
+  }
   await initAuth(); render();
 }
 
