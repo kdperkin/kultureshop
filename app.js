@@ -533,7 +533,7 @@ window.addEventListener("hashchange", () => { S.msg = ""; S.sel = view() === "sh
 (async () => {
   const foot = document.createElement("footer");
   foot.innerHTML = `<div class="socials"><a href="https://posh.mk/YCH3TsQ3c8b" target="_blank" rel="noopener" aria-label="Shop Kulture Shop on Poshmark" title="Poshmark"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><text x="12" y="16.5" text-anchor="middle" font-size="13" font-weight="700" font-family="Arial,sans-serif" fill="#fff">P</text></svg></a></div>
-   <p class="contact">Contact: <a href="mailto:kultureshop315@gmail.com">kultureshop315@gmail.com</a></p>
+   <p class="contact">Contact: <a href="mailto:kultureshop25@gmail.com">kultureshop25@gmail.com</a></p>
    <a href="#admin">Admin</a> &nbsp;·&nbsp; <a href="#admin">Team sign in</a>`;
   document.body.appendChild(foot);
   render();
